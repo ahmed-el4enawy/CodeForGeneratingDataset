@@ -300,7 +300,8 @@ def simulate_scenarios(item):
 
 
 def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=False,
-                           output_base=None, seed_mode='scenario', include_metadata=False):
+                           output_base=None, seed_mode='scenario', include_metadata=False,
+                           force_regenerate=False):
     """
     Generate dataset(s) adhering exactly to the HPC dataset layout.
     """
@@ -369,7 +370,10 @@ def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=Fals
                 else:
                     split_name = 'TRAIN'
 
-                target_split_dir = results_base / sim_id / folder / split_name
+                if folder == 'POPULATION':
+                    target_split_dir = results_base / sim_id / 'POPULATION' / split_name
+                else:
+                    target_split_dir = results_base / sim_id / 'POPULATION' / folder / split_name
 
                 items.append([
                     sub, sid, vp_data, modParamsOUT, body_weight,
@@ -377,14 +381,36 @@ def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=Fals
                     split_name, corr_bolus, seed_mode, include_metadata
                 ])
 
-            print(f"\n---> {sim_id} / {folder} : {len(items)} subjects to simulate")
+            # Filter out subjects that are already completely simulated (all 15 files exist)
+            items_to_run = []
+            for item in items:
+                target_dir = Path(item[7])
+                sid = item[1]
+                if not force_regenerate and target_dir.exists():
+                    existing = list(target_dir.glob(f"*{sid}*.pkl"))
+                    if len(existing) == 15:
+                        continue  # Already complete!
+                    elif len(existing) > 0:
+                        # Partial subject run from interrupted execution: clean up partial files before clean rerun
+                        for ef in existing:
+                            try:
+                                ef.unlink()
+                            except Exception:
+                                pass
+                items_to_run.append(item)
 
-            if parallel and len(items) > 1:
-                num_processes = min(multiprocessing.cpu_count(), len(items))
+            if len(items_to_run) == 0:
+                print(f"\n---> {sim_id} / {folder} : all {len(items)} subjects already 100% complete. Skipping.")
+                continue
+
+            print(f"\n---> {sim_id} / {folder} : {len(items_to_run)} of {len(items)} subjects to simulate ({len(items) - len(items_to_run)} already completed)")
+
+            if parallel and len(items_to_run) > 1:
+                num_processes = min(multiprocessing.cpu_count(), len(items_to_run))
                 with multiprocessing.Pool(processes=num_processes) as pool:
-                    pool.map(simulate_scenarios, items)
+                    pool.map(simulate_scenarios, items_to_run)
             else:
-                for item in items:
+                for item in items_to_run:
                     simulate_scenarios(item)
 
 
@@ -399,12 +425,15 @@ def main():
     parser.add_argument('--include-metadata', action='store_true',
                         help="Include additional metadata columns (subject_id, meal_scenario, etc.). Default matches pure HPC schema.")
     parser.add_argument('--parallel', action='store_true', help="Enable multi-process parallelism")
+    parser.add_argument('--force-regenerate', action='store_true',
+                        help="Force regeneration of already completed subjects/scenarios")
     args = parser.parse_args()
 
     filter_subs = [s.strip() for s in args.subjects.split(',')] if args.subjects else None
     run_dataset_generation(dataset_ids=args.dataset, filter_subjects=filter_subs,
                            parallel=args.parallel, output_base=args.output_dir,
-                           seed_mode=args.seed_mode, include_metadata=args.include_metadata)
+                           seed_mode=args.seed_mode, include_metadata=args.include_metadata,
+                           force_regenerate=args.force_regenerate)
 
 
 if __name__ == '__main__':

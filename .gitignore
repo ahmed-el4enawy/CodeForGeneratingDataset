@@ -59,6 +59,7 @@ experimental_results/
 reference_comparison/
 test_pilot_results/
 audit_results/
+GeneratedDataset/
 *.png
 *.zip
 
