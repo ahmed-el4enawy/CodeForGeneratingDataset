@@ -143,6 +143,7 @@ sbatch hpc_generate_dataset.sh
 ```
 - Dataset files are written directly to `/tmp/cugp012/GeneratedDataset` on `gpu1` (never copied back to Home automatically).
 - Slurm logs (`generate_<jobid>.out`, `generate_<jobid>.err`) are saved in the project directory in Home.
+- Uses `#SBATCH --partition=main` and `#SBATCH --nodelist=gpu1`, and checks `/tmp` free space via Python `os.statvfs()`.
 - Override partition/node or output path if needed:
   ```bash
   sbatch --partition=<partition> --nodelist=gpu1 hpc_generate_dataset.sh
