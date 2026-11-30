@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import numpy as np
 
@@ -9,7 +10,10 @@ SIMULATION_TYPE_SELECTED = 0
 
 # Paths
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SIMULATION_RESULTS_DIR = REPO_ROOT / 'simulation_results'
+DEFAULT_HPC_OUTPUT_DIR = Path('/tmp/cugp012/GeneratedDataset')
+SIMULATION_RESULTS_DIR = Path(
+    os.environ.get('SIMULATION_RESULTS_DIR', str(DEFAULT_HPC_OUTPUT_DIR))
+)
 SIMULATION_VP_PKL = REPO_ROOT / 'all_subject_t1dexi_pilot_06222023.pkl'
 
 # Virtual Subjects by Split (Matches HPC Dataset: 18 TRAIN, 5 TEST, 5 VALIDATION)

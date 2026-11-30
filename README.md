@@ -134,6 +134,19 @@ python datasetPop.py --dataset SIM005 --parallel
 ```powershell
 python datasetPop.py --dataset ALL --parallel
 ```
+*(Writes by default to `SIMULATION_RESULTS_DIR` env var or `/tmp/cugp012/GeneratedDataset`; override with `--output-dir <path>`.)*
+
+#### HPC Slurm Execution (Compute Node `/tmp` Storage)
+Upload the repository to your HPC Home directory and submit from inside the project directory:
+```bash
+sbatch hpc_generate_dataset.sh
+```
+- Dataset files are written directly to `/tmp/cugp012/GeneratedDataset` on `gpu1` (never copied back to Home automatically).
+- Slurm logs (`generate_<jobid>.out`, `generate_<jobid>.err`) are saved in the project directory in Home.
+- Override partition/node or output path if needed:
+  ```bash
+  sbatch --partition=<partition> --nodelist=gpu1 hpc_generate_dataset.sh
+  ```
 
 ### 3. Verify HPC File Counts & Generate Manifest
 To inspect all generated files and produce the exact HPC verification summary table:

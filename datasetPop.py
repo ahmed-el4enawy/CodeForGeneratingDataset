@@ -8,6 +8,7 @@
 import argparse
 import hashlib
 import multiprocessing
+import os
 from pathlib import Path
 import random
 import numpy as np
@@ -207,7 +208,7 @@ def simulate_scenarios(item):
         random.seed(0)
         np.random.seed(0)
 
-    print(f"INFO: Processing virtual subject {subjectID} ({split_name}, delay: {late_bolus_min}m)")
+    print(f"INFO: Processing virtual subject {subjectID} ({split_name}, delay: {late_bolus_min}m)", flush=True)
 
     age = vp_data['subject'][sub].get('age', 35)
     simDays = SIM_options.SIMULATION_N_DAYS_WEEKS * SIM_options.SIMULATION_N_WEEKS
@@ -294,14 +295,36 @@ def simulate_scenarios(item):
                 prefix = "S_" if any(k in str(target_split_dir) for k in ['SIM002', 'SIM004']) else ""
                 out_name = f"{prefix}{subjectID}mealScenario_{nsim}_initCGM_{ii}_{int(initCGM)}.pkl"
                 out_path = target_dir / out_name
-                df_sub_sim.to_pickle(str(out_path))
+                tmp_path = target_dir / f".{out_name}.tmp"
+                df_sub_sim.to_pickle(str(tmp_path))
+                os.replace(tmp_path, out_path)
 
     return mu_last
 
 
+def get_worker_count(requested_workers=None):
+    """Determine safe worker process count respecting Slurm CPU allocations."""
+    if requested_workers is not None and requested_workers > 0:
+        return int(requested_workers)
+    slurm_cpus = os.environ.get("SLURM_CPUS_PER_TASK")
+    if slurm_cpus:
+        try:
+            val = int(slurm_cpus)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return max(1, len(os.sched_getaffinity(0)))
+        except OSError:
+            pass
+    return max(1, multiprocessing.cpu_count())
+
+
 def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=False,
                            output_base=None, seed_mode='scenario', include_metadata=False,
-                           force_regenerate=False):
+                           force_regenerate=False, workers=None):
     """
     Generate dataset(s) adhering exactly to the HPC dataset layout.
     """
@@ -312,6 +335,8 @@ def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=Fals
 
     vp_data = SIM_load_virtualpop_data.load_virtual_subjects(str(SIM_options.SIMULATION_VP_PKL))
     results_base = Path(output_base) if output_base else SIM_options.SIMULATION_RESULTS_DIR
+    results_base.mkdir(parents=True, exist_ok=True)
+    print(f"Output directory base: {results_base}", flush=True)
 
     TDIR = SIM_options.SIMULATION_TDIR
     basalTDIRRatio = SIM_options.SIMULATION_BASAL_TDIR_RATIO
@@ -387,6 +412,12 @@ def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=Fals
                 target_dir = Path(item[7])
                 sid = item[1]
                 if not force_regenerate and target_dir.exists():
+                    # Clean up any interrupted temporary files for this subject
+                    for tf in target_dir.glob(f".*{sid}*.tmp"):
+                        try:
+                            tf.unlink()
+                        except Exception:
+                            pass
                     existing = list(target_dir.glob(f"*{sid}*.pkl"))
                     if len(existing) == 15:
                         continue  # Already complete!
@@ -400,13 +431,14 @@ def run_dataset_generation(dataset_ids=None, filter_subjects=None, parallel=Fals
                 items_to_run.append(item)
 
             if len(items_to_run) == 0:
-                print(f"\n---> {sim_id} / {folder} : all {len(items)} subjects already 100% complete. Skipping.")
+                print(f"\n---> {sim_id} / {folder} : all {len(items)} subjects already 100% complete. Skipping.", flush=True)
                 continue
 
-            print(f"\n---> {sim_id} / {folder} : {len(items_to_run)} of {len(items)} subjects to simulate ({len(items) - len(items_to_run)} already completed)")
+            print(f"\n---> {sim_id} / {folder} : {len(items_to_run)} of {len(items)} subjects to simulate ({len(items) - len(items_to_run)} already completed)", flush=True)
 
             if parallel and len(items_to_run) > 1:
-                num_processes = min(multiprocessing.cpu_count(), len(items_to_run))
+                num_processes = min(get_worker_count(workers), len(items_to_run))
+                print(f"     Running with {num_processes} worker process(es)...", flush=True)
                 with multiprocessing.Pool(processes=num_processes) as pool:
                     pool.map(simulate_scenarios, items_to_run)
             else:
@@ -419,12 +451,15 @@ def main():
     parser.add_argument('--dataset', default='SIM002', choices=['SIM002', 'SIM004', 'SIM005', 'ALL'],
                         help="Dataset ID to generate (default: SIM002). Use 'ALL' for full 5,010-file dataset.")
     parser.add_argument('--subjects', default=None, help="Optional comma-separated list of subject IDs for test runs")
-    parser.add_argument('--output-dir', default=None, help="Optional custom output directory base")
+    parser.add_argument('--output-dir', default=None,
+                        help="Optional custom output directory base (default: SIMULATION_RESULTS_DIR env or /tmp/cugp012/GeneratedDataset)")
     parser.add_argument('--seed-mode', default='scenario', choices=['scenario', 'subject'],
                         help="Seed reset policy: 'scenario' (HPC sequential default) or 'subject' (per-subject isolation)")
     parser.add_argument('--include-metadata', action='store_true',
                         help="Include additional metadata columns (subject_id, meal_scenario, etc.). Default matches pure HPC schema.")
     parser.add_argument('--parallel', action='store_true', help="Enable multi-process parallelism")
+    parser.add_argument('--workers', type=int, default=None,
+                        help="Number of worker processes when --parallel is enabled (defaults to SLURM_CPUS_PER_TASK / available CPUs)")
     parser.add_argument('--force-regenerate', action='store_true',
                         help="Force regeneration of already completed subjects/scenarios")
     args = parser.parse_args()
@@ -433,7 +468,7 @@ def main():
     run_dataset_generation(dataset_ids=args.dataset, filter_subjects=filter_subs,
                            parallel=args.parallel, output_base=args.output_dir,
                            seed_mode=args.seed_mode, include_metadata=args.include_metadata,
-                           force_regenerate=args.force_regenerate)
+                           force_regenerate=args.force_regenerate, workers=args.workers)
 
 
 if __name__ == '__main__':

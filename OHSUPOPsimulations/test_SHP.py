@@ -27,8 +27,6 @@
 # Imports
 
 import numpy as np
-from sympy import Function, Eq, dsolve, symbols
-from numba import jit
 
 # ---------------------------------------------
 # Parameters
@@ -59,6 +57,7 @@ def get_exercise_response(t, exercise_start_time, exercise_duration, pvo2_max=60
 
     # Exercise response
     if exercise_start_idx <= t_idx <= exercise_end_idx:                               # During exercise
+        from sympy import Function, Eq, dsolve, symbols
 
         t, f = symbols('t'), Function('f')
         diff_eq = Eq(f(t).diff(t), -1 / 30 * f(t) + 1 / 30 * mean_pgua_1)           # Define equality
@@ -71,6 +70,7 @@ def get_exercise_response(t, exercise_start_time, exercise_duration, pvo2_max=60
         m_e_hgp = 1 + pgua_1_active * pamm / 155
 
     elif exercise_end_idx < t_idx < (exercise_end_idx + 5 * 60 / ts):                 # Immediately post-exercise
+        from sympy import Function, Eq, dsolve, symbols
 
         t, f = symbols('t'), Function('f')
         diff_eq = Eq(f(t).diff(t), -1 / 30 * f(t))                                  # Define equality
